@@ -316,7 +316,7 @@ c      CHARACTER(128) :: root
       character(1):: trans
 
       integer :: info
-      complex b, cexpkxky
+      complex b, cexpkxky, boundary_field
       complex alpha
 
       real :: norm2, norm2_max, alphae, alpha1
@@ -622,6 +622,7 @@ c     &        yy_inv(mkdim1 : mkdim2, 1 : nymx)
      &   ntilda_e_real, reomglha
 
       real :: cur_mod, cur_mod_max, npar, boundary_angle
+      real :: tangent_r, tangent_z, tangent_norm
       integer :: i_cur_max, j_cur_max
 
       real, dimension(:,:), allocatable :: kappa_hatx, kappa_haty,
@@ -1159,6 +1160,9 @@ c       complex, dimension(:,:), allocatable :: Btmp
      &      error stop 'boundary_excitation requires psilim > psifcf'
          if (.not. ieee_is_finite(E_boundary))
      &      error stop 'E_boundary must be finite'
+         if (boundary_polarization .ne. 'parallel' .and.
+     &       boundary_polarization .ne. 'poloidal')
+     &      error stop 'Invalid boundary_polarization'
 *        Preserve the imposed field through reconstruction and output.
          prfin = 0.0
          anti_alias = .false.
@@ -1271,10 +1275,12 @@ c       complex, dimension(:,:), allocatable :: Btmp
 
 
       if (boundary_excitation .and. myid .eq. 0) then
-         write(6, *) 'Boundary parallel excitation: m = ', m_boundary,
-     &               ', E = ', E_boundary, ' V/m'
-         write(15, *) 'Boundary parallel excitation: m = ', m_boundary,
-     &                ', E = ', E_boundary, ' V/m'
+         write(6, *) 'Boundary ', trim(boundary_polarization),
+     &      ' excitation: m = ', m_boundary,
+     &      ', E = ', E_boundary, ' V/m'
+         write(15, *) 'Boundary ', trim(boundary_polarization),
+     &      ' excitation: m = ', m_boundary,
+     &      ', E = ', E_boundary, ' V/m'
       end if
 
       if(nphi_sum_only) go to 9001
@@ -4547,9 +4553,39 @@ c     &                             + pressi4 pressi5 + pressi6
             xc(i,j) = -zi / omgrf / eps0 * xjy(i,j)
             xd(i,j) = -zi / omgrf / eps0 * xjz(i,j)
             if (boundary_excitation .and. psi(i,j) .gt. psilim) then
-*              The third boundary row fixes E along the local field.
                boundary_angle = atan2(y(j)-zmaxis, capr(i)-rmaxis)
-               xd(i,j) = E_boundary * exp(zi*m_boundary*boundary_angle)
+               boundary_field = E_boundary
+     &                        * exp(zi*m_boundary*boundary_angle)
+               if (boundary_polarization .eq. 'poloidal') then
+*                 Orient the flux tangent toward +Z at the outboard midplane.
+                  if (igeom .eq. 2) then
+                     tangent_r = dxdth(i,j)
+                     tangent_z = dzdth(i,j)
+                  else
+                     call deriv_x(psi, nxmx, nymx, i, j, nnodex,
+     &                    nnodey, dx, dpsidx, d2psidx2)
+                     call deriv_y(psi, nxmx, nymx, i, j, nnodex,
+     &                    nnodey, dy, dpsidy, d2psidy2)
+                     tangent_r = -dpsidy
+                     tangent_z =  dpsidx
+                  end if
+                  tangent_norm = hypot(tangent_r, tangent_z)
+                  if (.not. ieee_is_finite(tangent_norm) .or.
+     &                tangent_norm .le. tiny(tangent_norm))
+     &               error stop 'Undefined poloidal boundary tangent'
+                  tangent_r = tangent_r / tangent_norm
+                  tangent_z = tangent_z / tangent_norm
+*                 Project the purely poloidal field onto the Stix basis.
+                  xb(i,j) = boundary_field
+     &                    * (uxx(i,j)*tangent_r + uxy(i,j)*tangent_z)
+                  xc(i,j) = boundary_field
+     &                    * (uyx(i,j)*tangent_r + uyy(i,j)*tangent_z)
+                  xd(i,j) = boundary_field
+     &                    * (uzx(i,j)*tangent_r + uzy(i,j)*tangent_z)
+               else
+*                 The third boundary row fixes E along the local field.
+                  xd(i,j) = boundary_field
+               end if
             end if
 
             capk_perp =1.0 - omgpe2(i,j) / (omgrfc**2 - omgce(i,j)**2)
@@ -6613,10 +6649,12 @@ c     &               .or. nboundary .eq. 0 .and. j .ge. nnodeym1) then
                      fqk = 0.0
                      fsk = cexpkxky
 
-                     xb(i,j) = 0.0
-                     xc(i,j) = 0.0
 *                    Boundary excitation has already set the node RHS.
-                     if (.not. boundary_excitation) xd(i,j) = 0.0
+                     if (.not. boundary_excitation) then
+                        xb(i,j) = 0.0
+                        xc(i,j) = 0.0
+                        xd(i,j) = 0.0
+                     end if
                   end if  !  end if matal boundary edge region
 
 

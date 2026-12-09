@@ -318,7 +318,8 @@
                                         !-----           if(nboundary .eq. 0)square boundary
       logical :: boundary_excitation = .false.
       integer :: m_boundary = 0       ! Geometric poloidal mode number
-      real :: E_boundary = 1.0        ! Parallel field amplitude (V/m)
+      real :: E_boundary = 1.0        ! Field amplitude (V/m)
+      character(len=16) :: boundary_polarization = 'parallel'
       integer :: nprow = 8
       integer :: npcol = 8
 
@@ -420,6 +421,7 @@
      &    alphati4, alphati5, alphati6,  &
      &    ekappa, rwleft, rwright, xnuome, xnuomi,&
      &    nboundary, boundary_excitation, m_boundary, E_boundary, &
+     &    boundary_polarization, &
      &    eta_slo, amu_slo, z_slo, eslowev, nnode_local,  &
      &    nnode_overlap, iprofile, ftrap, isolve, &
      &    betan, betan2, betan3, betan_slo, betate, betati, betati2,  &

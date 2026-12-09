@@ -27,13 +27,18 @@ reference equilibrium and profiles, with one MPI rank and `nboundary=1`.
 It sets `boundary_excitation=.true.`, `m_boundary=1`, and `E_boundary=1.0` V/m.
 Keep `nphi_number=1`. For the constant-phase check, set `m_boundary=0`.
 
-The exterior collocation nodes impose `E_parallel = E_boundary * exp(i*m_boundary*theta)`
+With the default boundary polarization, the exterior collocation nodes impose `E_parallel = E_boundary * exp(i*m_boundary*theta)`
 and zero perpendicular components. The geometric angle is measured from the
 outboard midplane about the magnetic axis, increasing toward positive Z.
 The interior uses the original wave operator and zero antenna current. The
 optional inner metal wall still sets all three components to zero. The new
 mode uses unity power scaling and disables the post-solve spectral filters
 so the imposed nodal field is preserved in the reconstructed field.
+
+Set `boundary_polarization='poloidal'` to direct the applied field along
+the normalized flux tangent in the R–Z plane. Its phase still follows the
+geometric poloidal angle. AORSA projects the prescribed vector onto all
+three components of its local field basis at each exterior node.
 
 Use the same runtime files as above. Compare `out_fields` with the target
 at exterior nodes and evaluate `fields_fourier` on the geometric contour
