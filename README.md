@@ -2,6 +2,10 @@
 [![Actions Status](https://github.com/ORNL-Fusion/aorsa/workflows/CI%20on%20Ubuntu/badge.svg)](https://github.com/ORNL-Fusion/aorsa/actions)
 
 # Build & Run
+
+For the Solov'ev v1.2 changes and the fork's branch workflow, see the
+[Solov'ev v1.2 notes](docs/solovev-v1.2.md).
+
 ## Dependencies
 
 * netcdf / netcdff
