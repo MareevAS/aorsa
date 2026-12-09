@@ -16,6 +16,8 @@
 
       program aorsa2dMain
 
+      use, intrinsic :: iso_fortran_env, only: int64
+
       use size_mod
 
       use ql_myra_mod
@@ -821,7 +823,7 @@ c     &        uzzk(nkdim1 : nkdim2, mkdim1 : mkdim2)
       PARAMETER          ( RSRC_ = 7, CSRC_ = 8, LLD_ = 9 )
 
       integer ::            p_amat_dim,p_brhs_dim,p_ipiv_dim
-      integer ::            p_amat_size
+      integer(int64) ::     p_amat_size, largest_local_matrix
 
 
       logical use_cur_mod
@@ -900,7 +902,8 @@ c       complex, dimension(:,:), allocatable :: Btmp
         real, dimension(:), allocatable :: rwork
 !fi
 
-        real :: srwork(2), sworkn(2)
+        real :: srwork(2)
+        complex :: sworkn(2)
         real :: pzlange, anorm, rcond
 
         logical, parameter :: use_fft = .true.
@@ -5136,8 +5139,18 @@ c           call flush
       ncol_local = max(1,numroc( ncol,nb,mycol,0,npcol ))
       lld = max(1,nrow_local)
 
+c     Rank (0,0) has the largest block-cyclic allocation. Every rank
+c     checks the same value before the default-integer offsets are used.
+      largest_local_matrix = int(numroc(nrow,mb,0,0,nprow),int64)
+     &                      * int(numroc(ncol,nb,0,0,npcol),int64) + 1
+      if (largest_local_matrix.gt.int(huge(p_amat_dim),int64)) then
+         if (myid.eq.0) write(6,*) 'Local matrix requires ',
+     &      largest_local_matrix, ' entries; use more MPI ranks.'
+         error stop 'Local ScaLAPACK matrix exceeds integer range'
+      end if
       p_amat_dim = nrow_local * ncol_local + 1
-      p_amat_size = p_amat_dim * 16 / 1.0e+06
+      p_amat_size = int(p_amat_dim,int64)
+     &              * (storage_size(cmplx(0.0,0.0))/8) / 1000000_int64
 
       if (isolve .ne. 0) then
 
@@ -5146,14 +5159,15 @@ c           call flush
            write (6, 6839) p_amat_dim, p_amat_size
            write (15,6839) p_amat_dim, p_amat_size
         end if
- 6839   format('p_amat_dim = ', i10, ' words,   ',
-     &       'p_amat_size = ', i5, ' MBytes')
+ 6839   format('p_amat_dim = ', i0, ' words,   ',
+     &       'p_amat_size = ', i0, ' MBytes')
 
 *     ----------------------------------------
 *     allocate storage for scalapack matrices
 *     ----------------------------------------
 
-      allocate(p_amat(p_amat_dim))
+      allocate(p_amat(p_amat_dim), stat=ierr)
+      if (ierr.ne.0) error stop 'Could not allocate local matrix'
       p_amat(:) = cmplx(0.0,0.0)
 
 
@@ -5163,7 +5177,7 @@ c           call flush
       end if
 
       p_brhs_dim = nrow
-      p_ipiv_dim = nrow
+      p_ipiv_dim = nrow_local + mb
       allocate( p_brhs(p_brhs_dim), p_ipiv(p_ipiv_dim) )
       if(write_for_azzam)then
         allocate( p_brhs_copy(p_brhs_dim) )
@@ -5185,12 +5199,14 @@ c           call flush
       endif
 
 
+      anorm = 0.0
       call pzgecon('1', nrow, p_amat, 1, 1, desc_amat, anorm, rcond,
      &          sworkn, -1, srwork, -1, info)
+      if (info.ne.0) error stop 'PZGECON workspace query failed'
       if (myid==0) then
          write(*,*) 'pzgecon',sworkn(1),srwork(1),nxmx,desc_amat
       end if
-      lwork = int(sworkn(1))
+      lwork = int(real(sworkn(1)))
 
       lrwork = int(srwork(1)) !jcw temp
 
@@ -5204,10 +5220,6 @@ c           call flush
          write(*,*) myid,ierr,'failed to allocate rwork',lrwork
          stop
       end if
-
-      do irnc=1,nrow_local*ncol_local
-        p_amat(irnc) = cmplx(0., 0.)
-      enddo
 
       if (lld .gt. p_brhs_dim) then
         write(6,*) 'increase p_brhs_dim to ', lld+1
@@ -6764,6 +6776,7 @@ c        call flush
 *       ---------------------
 *       Call scalapack solver
 *       ---------------------
+      anorm = pzlange('1', nrow, ncol, p_amat, 1, 1, desc_amat, rwork)
       call pzgetrf( nrow, ncol, p_amat, 1, 1, desc_amat, p_ipiv, info)
       if (info.ne.0) then
           write(6,*) 'pzgetrf returns info = ', info
@@ -6776,7 +6789,6 @@ c        call flush
 *       ------------------------------
 *       Optional: get condition number
 *       ------------------------------
-      anorm = pzlange('1', nrow, ncol, p_amat, 1, 1, desc_amat, rwork)
       call pzgecon('1', nrow, p_amat, 1, 1, desc_amat, anorm, rcond,
      &          workn, lwork, rwork, lrwork, info)
 
