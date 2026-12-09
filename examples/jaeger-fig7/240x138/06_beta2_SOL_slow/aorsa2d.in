@@ -1,0 +1,92 @@
+! aorsa-master Solovev v1.3 / Jaeger Fig.7 cold-layer fit; NOT original author input.
+! Only xnlim/xn2lim/alphan/alphan2 changed from Solovev v1.1; see README.
+! AORSA aorsa-master Solovev v1.2 density-only cold-layer fit (NOT original paper profiles)
+! Requires patched src/aorsa2dMain.F in this package.
+! B0=2.14 T, Raxis=1.68 m, elongation=1.6, q_axis=1.5.
+! LCFS is the model-fitted contour (Rmin=0.90 m); a != 0.60 m.
+ &aorsa2din
+   igeom = 2,
+   iqprof = 0,
+   rt = 1.68,
+   b0 = 2.14,
+   ekappa = 1.6,
+   qavg0 = 0.9375,
+   alim = -0.78,
+   psilim = 1.0,
+   n_prof_flux = 0,
+
+! Rectangular box and SOL (not LCFS as conducting boundary)
+   rwleft  = 0.60,
+   rwright = 2.60,
+   ybottom = -1.24,
+   ytop    = 1.24,
+   nboundary = 0,
+   iprofile = 3,
+   rhomax = 1.0,
+   scrape = 0.120000,
+   nmin = 1.0e18,
+   psimol = 1.0,
+
+! Jaeger 2001 figure 7 kinetic reference (not MHD-pressure matched)
+   xn0 = 4.5e19,
+   xnlim = 1.935932771062e+19,
+   xn2 = 1.485e19,
+   xn2lim = 6.388578144505e+18,
+   amu1 = 2.0,
+   amu2 = 1.0,
+   z1 = 1.0,
+   z2 = 1.0,
+   ndisti1 = 0,
+   ndisti2 = 0,
+   te0 = 2000.0,
+   ti0 = 1500.0,
+   ti02 = 1500.0,
+   telim = 30.0,
+   tilim = 30.0,
+   ti2lim = 30.0,
+   alphan = 10.157721728,
+   betan = 2.000000,
+   alphan2 = 10.157721728,
+   betan2 = 2.000000,
+   alphate = 1.0,
+   betate = 2.0,
+   alphati = 1.0,
+   betati = 2.0,
+   alphati2 = 1.0,
+   betati2 = 2.0,
+
+! RF source; straight outboard Gaussian antenna outside LCFS
+   freqcy = 31.0e6,
+   nphi_number = 1,
+   nphi_array = 20,
+   i_antenna = 0,
+   curved_ant = .false.,
+   rant = 2.25,
+   yant = 0.0,
+   antlen = 0.44,
+   dpsiant0 = 0.05,
+   curdnx = 0.0,
+   curdny = 1.0,
+   curdnz = 0.0,
+
+! Hot plasma conductivity
+   isigma = 1,
+   nzfun = 1,
+   lmax = 9,
+   lmaxe = 1,
+   z2_electron = 1,
+   xnuome = 0.01,
+   xnuomi = 0.01,
+   delta0 = 1.0e-5,
+
+! MPI configuration: 1 rank for smoke test; modify for cluster
+   nprow = 12,
+   npcol = 16,
+   nmodeslb = 64,
+   nwdot = 0,
+   nzeta_wdote = 0,
+   nzeta_wdoti = 0,
+   iprint = 1,
+   nmodesx = 240,
+   nmodesy = 138,
+ /

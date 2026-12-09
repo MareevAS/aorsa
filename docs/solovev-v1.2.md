@@ -16,6 +16,8 @@ The runs used six `iprofile=3` density parameter sets from the Jaeger v1.3 input
 
 The original Jaeger figure used Gaussian plasma profiles. The Jaeger v1.3 cases use parameterized density and SOL profiles fitted to the approximate cold-plasma conversion curve from the figure. These input choices are independent of the source changes described above.
 
+The [Jaeger examples](../examples/jaeger-fig7/) contain the twelve input files used on Ioffe and the required MPI layouts.
+
 ## Branch workflow
 
 Keep `master` aligned with ORNL and commit local adaptations on a separate branch. The fork uses `origin` for publication and `upstream` for ORNL. If a clone of the fork lacks `upstream`, add it once:
