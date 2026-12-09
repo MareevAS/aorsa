@@ -433,7 +433,7 @@ c     &        yy_inv(mkdim1 : mkdim2, 1 : nymx)
       real :: xmi4, t0i4, qi4
       real :: xmi5, t0i5, qi5
       real :: xmi6, t0i6, qi6
-      real :: xjantx, xjanty, xjantz, xjant
+      real :: xjantx, xjanty, xjantz, xjant, antenna_width
       complex :: djxdx, djydy
 
       real :: xprimec(nxmx), caprc(nxmx), xcourse(nxmx), capr(nxmx),
@@ -3014,13 +3014,27 @@ c--   thetam: 0 to 2pi
       cos_antang = cos(antang_rad)
 
       iant=int((rant - rwleft) / dx) + 1
-      if(rant .ne. 0.0)psiant = psi(iant, jequat)
+      if (rant.ne.0.0) then
+         if (iant.lt.1 .or. iant.gt.nnodex)
+     &      error stop 'Antenna radius is outside the radial mesh'
+         psiant = psi(iant, jequat)
+      end if
 
 
 c--note curden is in Amps per meter of toroidal length (2.*pi*rt).
-      xjantx = curdnx / dx
-      xjanty = curdny / dx
-      xjantz = curdnz / dx
+      antenna_width = dx
+      if (igeom.eq.2 .and. i_antenna.eq.0 .and. .not.curved_ant) then
+         if (dpsiant0.le.0.0 .or. antlen.le.0.0)
+     &      error stop 'Gaussian antenna widths must be positive'
+c        Normalize the radial Gaussian on the sampled outboard mesh.
+         antenna_width = dx * sum(exp(-((capr(1:nnodex)-rant)
+     &      / dpsiant0)**2), mask=capr(1:nnodex).gt.rt)
+         if (antenna_width.lt.tiny(dx))
+     &      error stop 'Gaussian antenna has no sampled radial support'
+      end if
+      xjantx = curdnx / antenna_width
+      xjanty = curdny / antenna_width
+      xjantz = curdnz / antenna_width
 
       xjant=sqrt(xjantx**2 + xjanty**2 + xjantz**2)
 
@@ -3307,6 +3321,8 @@ c                  antlc = pi / (xk0 * antlen)
 *     find maximum antenna current
 *     ----------------------------
       cur_mod_max = 0.0
+      i_cur_max = max(1,min(nnodex,iant))
+      j_cur_max = jequat
       do i = 1, nnodex
          do j = 1, nnodey
             cur_mod = sqrt(xjx(i,j)**2 + xjy(i,j)**2 + xjz(i,j)**2)
