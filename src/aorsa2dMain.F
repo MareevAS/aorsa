@@ -342,6 +342,9 @@ c      CHARACTER(128) :: root
      &   shapeti4, shapeti5, shapeti6
 
       real :: frho, dxfrho, dxxfrho, dxyfrho, dyfrho, dyyfrho
+      real :: solovev_decay, solovev_surface, bx_base, by_base
+      real :: bx_scale, by_scale, axis_distance
+      real :: transverse(2,6), cross_field(2,6)
 
 c     complex xx(nkdim1 : nkdim2, 1 : nxmx),
 c     &        yy(mkdim1 : mkdim2, 1 : nymx)
@@ -2029,9 +2032,50 @@ c     Solovev flux surfaces with analytic derivatives:
 c----------------------------------------------------
       if(igeom .eq. 2)then
 
-         psi_lim = xiota0 * b0 / 2.0 *
-     &       ( (rlim**2 - rt**2)**2 / 4. / rt**2 )
+c        Solovev v1.1: initialize coordinate mesh before first use.
+c        The original grid setup occurs later in this subroutine.
+         xmax = rwright - rwleft
+         ymax = ytop - ybottom
+         xwleft = rwleft - rt
+         dx = xmax / nnodex
+         dy = ymax / nnodey
+         do i = 1, nnodex
+            xprime(i) = (i-1) * dx + dx / 2.0
+            x(i) = xprime(i) + xwleft
+            capr(i) = rt + x(i)
+         end do
+         do j = 1, nnodey
+            yprime(j) = (j-1) * dy + dy / 2.0
+            y(j) = yprime(j) + ybottom
+         end do
 
+c        Limiter position must be set before psi_lim is computed.
+         rlim = rt + alim
+         solovev_surface = abs(rlim**2 - rt**2)
+         if (rt.le.0.0 .or. rwleft.le.0.0 .or. dx.le.0.0
+     &       .or. dy.le.0.0 .or. ekappa.le.0.0 .or. b0.eq.0.0
+     &       .or. qavg0.eq.0.0 .or. rlim.le.0.0 .or. psilim.le.0.0
+     &       .or. solovev_surface.eq.0.0
+     &       .or. rholim*solovev_surface.ge.rt**2)
+     &      error stop 'Invalid Solovev geometry or open LCFS'
+
+         select case (iqprof)
+         case (0)
+            solovev_decay = 0.0
+         case (1,2)
+            if (psipne.le.0.0) error stop 'Solovev requires psipne > 0'
+            solovev_decay = 1.0 / (iqprof * psipne)
+         case default
+            error stop 'Solovev requires iqprof = 0, 1, or 2'
+         end select
+
+         rmaxis = rt
+         zmaxis = 0.0
+         psi_lim = b0 * xiota0 * solovev_surface**2 / (8.0 * rt**2)
+         psio = psi_lim
+         psimag = 0.0
+         bx_scale = -b0 * xiota0 / (rt * ekappa)**2
+         by_scale = b0 * xiota0 / (2.0 * rt**2)
 
          do i = 1, nnodex
             do j = 1, nnodey
@@ -2039,11 +2083,12 @@ c----------------------------------------------------
      1             ((capr(i) * y(j) / rt / ekappa)**2
      1             + (capr(i)**2 - rt**2)**2 / 4. / rt**2 )
 
+               psi_dim(i,j) = psi1
                psi(i,j) = psi1 / psi_lim
-               if(psi(i,j) .eq. 0.0)psi(i,j) = 1.0e-10
-
-
                rho(i,j) = sqrt(psi(i,j))
+               bmod_mid(i,j) = solovev_midplane_field(rho(i,j))
+               dldb_tot12(i,j) = solovev_dldb(min(rho(i,j),rholim))
+               if (psi(i,j).eq.0.0) psi(i,j) = 1.0e-10
 
 
                dxpsi = b0 * xiota0 / (2. * psi_lim) *
@@ -2067,78 +2112,52 @@ c----------------------------------------------------
 
 
                denom = ekappa / 2. / capr(i) *(capr(i)**2 - rt**2)
-               if(y(j) .ne. 0.0 .or. denom .ne. 0.0) then
-                  theta0(i,j) = atan2(y(j), denom)
-                  if(theta0(i,j) .ge. 0.0) theta(i,j) = theta0(i,j)
-                  if(theta0(i,j) .lt. 0.0) theta(i,j) =
-     1                                       theta0(i,j) + twopi
-               end if
+               theta0(i,j) = 0.0
+               if (y(j).ne.0.0 .or. denom.ne.0.0)
+     &            theta0(i,j) = atan2(y(j), denom)
+               theta(i,j) = modulo(theta0(i,j), twopi)
 
 
 
 
-               bx(i,j) = -b0 * xiota0 * capr(i) * y(j)
-     1             / rt**2 / ekappa**2
-               by(i,j) = xiota0 * b0 / 2.0 *
-     1                ( 2.0 * y(j)**2 / rt**2 / ekappa**2
-     1                 + capr(i)**2 / rt**2 - 1.0)
+c              Differentiate the products of the base field and frho.
+               frho = exp(-solovev_decay * psi(i,j))
+               dxfrho = -solovev_decay * frho * dxpsi
+               dyfrho = -solovev_decay * frho * dypsi
+               dxxfrho = -solovev_decay *
+     &                   (dxfrho * dxpsi + frho * dxxpsi)
+               dyyfrho = -solovev_decay *
+     &                   (dyfrho * dypsi + frho * dyypsi)
+               dxyfrho = -solovev_decay *
+     &                   (dyfrho * dxpsi + frho * dxypsi)
 
-
-
-               gaussian =  exp(-psi(i,j) / psipne)
-
-c--            use for regular runs (default):
-               if (iqprof .eq. 1)then
-                  frho = gaussian
-                  dxfrho = - frho / psipne * dxpsi
-                  dyfrho = - frho / psipne * dypsi
-                  dxxfrho = dxfrho**2 / frho - frho / psipne * dxxpsi
-                  dyyfrho = dyfrho**2 / frho - frho / psipne * dyypsi
-                  dxyfrho = dxfrho * dyfrho / frho
-     &                                        - frho / psipne * dxypsi
-               end if
-
-c--            use for TAE modes:
-               if (iqprof .eq. 2)then
-                  frho = gaussian**(0.5)
-               end if
-
-               bx(i,j) = bx(i,j) * frho
-               by(i,j) = by(i,j) * frho
+               bx_base = bx_scale * capr(i) * y(j)
+               by_base = by_scale * (capr(i)**2 - rt**2
+     &                               + 2.0 * (y(j) / ekappa)**2)
+               bx(i,j) = bx_base * frho
+               by(i,j) = by_base * frho
                bz(i,j) = b0 * rt / capr(i)
 
-               dxbx = bx(i,j) * (1. / capr(i) + dxfrho / frho)
+               dxbx = bx_scale * y(j) * frho + bx_base * dxfrho
+               dybx = bx_scale * capr(i) * frho + bx_base * dyfrho
+               dxxbx = 2.0 * bx_scale * y(j) * dxfrho
+     &                 + bx_base * dxxfrho
+               dyybx = 2.0 * bx_scale * capr(i) * dyfrho
+     &                 + bx_base * dyyfrho
+               dxybx = bx_scale * (frho + y(j) * dyfrho
+     &                 + capr(i) * dxfrho) + bx_base * dxyfrho
 
-               dybx = - b0 * xiota0 * capr(i)
-     &             / rt**2 / ekappa**2 * frho + bx(i,j) / frho * dyfrho
-
-               dxxbx = dxbx**2 / bx(i,j) + bx(i,j) * (-1.0 / capr(i)**2
-     &            - (dxfrho / frho)**2 + dxxfrho / frho)
-
-               dyybx = - b0 * xiota0 * capr(i)
-     &             / rt**2 / ekappa**2 * dyfrho + dybx * dyfrho / frho
-     &             + bx(i,j) * (- dyfrho**2 / frho**2 + dyyfrho / frho)
-
-               dxybx = dxbx * dybx / bx(i,j) + bx(i,j) * (
-     &            - dxfrho * dyfrho / frho**2 + dxyfrho / frho)
-
-
-
-               dxby = xiota0 * b0 * capr(i) / rt**2 * frho
-     &                                       + by(i,j) / frho * dxfrho
-               dyby = xiota0 * b0 * 2.0 * y(j) / rt**2
-     &                    / ekappa**2 * frho + by(i,j) / frho * dyfrho
-
-               dxxby =  xiota0 * b0 / rt**2 * (frho + capr(i) * dxfrho)
-     &            + dxby * dxfrho / frho  + by(i,j) *
-     &                        ( - (dxfrho / frho)**2  + dxxfrho / frho)
-               dyyby =  xiota0 * b0 * 2.0 / rt**2 / ekappa**2
-     &                * (frho + y(j) * dyfrho) + dyby * dyfrho / frho
-     &            + by(i,j) * (- (dyfrho / frho)**2  + dyyfrho / frho)
-               dxyby =  xiota0 * b0 * capr(i) / rt**2 * dyfrho +
-     &             dyby * dxfrho / frho + by(i,j) *
-     &                (- dxfrho * dyfrho / frho**2  + dxyfrho / frho)
-
+               dxby = 2.0 * by_scale * capr(i) * frho
+     &                + by_base * dxfrho
+               dyby = 4.0 * by_scale * y(j) * frho / ekappa**2
+     &                + by_base * dyfrho
+               dxxby = 2.0 * by_scale * (frho + 2.0 * capr(i)*dxfrho)
+     &                 + by_base * dxxfrho
+               dyyby = 4.0 * by_scale * (frho + 2.0 * y(j)*dyfrho)
+     &                 / ekappa**2 + by_base * dyyfrho
+               dxyby = 2.0 * by_scale * capr(i) * dyfrho
+     &                + 4.0 * by_scale * y(j) * dxfrho / ekappa**2
+     &                + by_base * dxyfrho
 
                dxbz = - bz(i,j) / capr(i)
                dxxbz = - dxbz / capr(i) + bz(i,j) / capr(i)**2
@@ -2176,16 +2195,12 @@ c--            use for TAE modes:
      &                + byn(i,j) * dyby
      &                + bzn(i,j) * dybz
 
-               dxbxn = bxn(i,j) * (dxbx / bx(i,j) - dxbmod / bmod(i,j))
-               dybxn = bxn(i,j) * (dybx / bx(i,j) - dybmod / bmod(i,j))
-
-               dxbyn = byn(i,j) * (dxby / by(i,j) - dxbmod / bmod(i,j))
-               dybyn = byn(i,j) * (dyby / by(i,j) - dybmod / bmod(i,j))
-
-               dxbzn = bzn(i,j) * (dxbz / bz(i,j) - dxbmod / bmod(i,j))
-               dybzn = bzn(i,j) * (dybz / bz(i,j) - dybmod / bmod(i,j))
-
-
+               dxbxn = (dxbx - bxn(i,j) * dxbmod) / bmod(i,j)
+               dybxn = (dybx - bxn(i,j) * dybmod) / bmod(i,j)
+               dxbyn = (dxby - byn(i,j) * dxbmod) / bmod(i,j)
+               dybyn = (dyby - byn(i,j) * dybmod) / bmod(i,j)
+               dxbzn = (dxbz - bzn(i,j) * dxbmod) / bmod(i,j)
+               dybzn = (dybz - bzn(i,j) * dybmod) / bmod(i,j)
 
                dxxbmod = dxbxn * dxbx
      &                 + dxbyn * dxby
@@ -2209,191 +2224,135 @@ c--            use for TAE modes:
 
 
 
-               dxxbxn = dxbxn**2 / bxn(i,j)
-     &             + bxn(i,j) * (-dxbx**2 / bx(i,j)**2 + dxxbx / bx(i,j)
-     &             + (dxbmod / bmod(i,j))**2  - dxxbmod / bmod(i,j))
-               dyybxn = dybxn**2 / bxn(i,j)
-     &             + bxn(i,j) * (-dybx**2 / bx(i,j)**2 + dyybx / bx(i,j)
-     &             + (dybmod / bmod(i,j))**2  - dyybmod / bmod(i,j))
-               dxybxn = dxbxn * dybxn / bxn(i,j)
-     &             + bxn(i,j) * (- dxbx * dybx / bx(i,j)**2
-     &             + dxybx / bx(i,j)
-     &             + dxbmod * dybmod / bmod(i,j)**2
-     &             - dxybmod / bmod(i,j))
+               dxxbxn = (dxxbx - 2.0 * dxbxn * dxbmod
+     &                     - bxn(i,j) * dxxbmod) / bmod(i,j)
+               dyybxn = (dyybx - 2.0 * dybxn * dybmod
+     &                     - bxn(i,j) * dyybmod) / bmod(i,j)
+               dxybxn = (dxybx - dxbxn*dybmod - dybxn*dxbmod
+     &                     - bxn(i,j) * dxybmod) / bmod(i,j)
 
+               dxxbyn = (dxxby - 2.0 * dxbyn * dxbmod
+     &                     - byn(i,j) * dxxbmod) / bmod(i,j)
+               dyybyn = (dyyby - 2.0 * dybyn * dybmod
+     &                     - byn(i,j) * dyybmod) / bmod(i,j)
+               dxybyn = (dxyby - dxbyn*dybmod - dybyn*dxbmod
+     &                     - byn(i,j) * dxybmod) / bmod(i,j)
 
-               dxxbyn = dxbyn**2 / byn(i,j)
-     &             + byn(i,j) * (-dxby**2 / by(i,j)**2 + dxxby / by(i,j)
-     &             + (dxbmod / bmod(i,j))**2  - dxxbmod / bmod(i,j))
-               dyybyn = dybyn**2 / byn(i,j)
-     &             + byn(i,j) * (-dyby**2 / by(i,j)**2 + dyyby / by(i,j)
-     &             + (dybmod / bmod(i,j))**2  - dyybmod / bmod(i,j))
-               dxybyn = dxbyn * dybyn / byn(i,j)
-     &             + byn(i,j) * (- dxby * dyby / by(i,j)**2
-     &             + dxyby / by(i,j)
-     &             + dxbmod * dybmod / bmod(i,j)**2
-     &             - dxybmod / bmod(i,j))
+               dxxbzn = (dxxbz - 2.0 * dxbzn * dxbmod
+     &                     - bzn(i,j) * dxxbmod) / bmod(i,j)
+               dyybzn = (dyybz - 2.0 * dybzn * dybmod
+     &                     - bzn(i,j) * dyybmod) / bmod(i,j)
+               dxybzn = (dxybz - dxbzn*dybmod - dybzn*dxbmod
+     &                     - bzn(i,j) * dxybmod) / bmod(i,j)
 
-
-               dxxbzn = dxbzn**2 / bzn(i,j)
-     &             + bzn(i,j) * (-dxbz**2 / bz(i,j)**2 + dxxbz / bz(i,j)
-     &             + (dxbmod / bmod(i,j))**2  - dxxbmod / bmod(i,j))
-               dyybzn = dybzn**2 / bzn(i,j)
-     &             + bzn(i,j) * (-dybz**2 / bz(i,j)**2 + dyybz / bz(i,j)
-     &             + (dybmod / bmod(i,j))**2  - dyybmod / bmod(i,j))
-               dxybzn = dxbzn * dybzn / bzn(i,j)
-     &             + bzn(i,j) * (- dxbz * dybz / bz(i,j)**2
-     &             + dxybz / bz(i,j)
-     &             + dxbmod * dybmod / bmod(i,j)**2
-     &             - dxybmod / bmod(i,j))
-
-
-               xiota(i,j) = btau(i,j)/ bzeta(i,j) * capr(i) / xntau(i,j)
-               if(xiota(i,j) .eq. 0.0) xiota(i,j) = 1.0e-06
+c              Evaluate local dtheta/dphi with its axis limit.
+               xiota(i,j) = xiota0 * frho * (capr(i)/rt)**3
+     &                      / ekappa
                qsafety(i,j) = 1.0 / xiota(i,j)
 
-c               if(j .eq. jequat)write(6, 1312) i, capr(i), btau(i,j),
-c     1             bzeta(i,j)
+c              Differentiate the basis without dividing by B_R or B_Z.
+               sqx = hypot(byn(i,j), bzn(i,j))
+               dxsqx = -bxn(i,j) * dxbxn / sqx
+               dysqx = -bxn(i,j) * dybxn / sqx
+               dxxsqx = -(dxbxn**2 + bxn(i,j)*dxxbxn
+     &                    + dxsqx**2) / sqx
+               dyysqx = -(dybxn**2 + bxn(i,j)*dyybxn
+     &                    + dysqx**2) / sqx
+               dxysqx = -(dxbxn*dybxn + bxn(i,j)*dxybxn
+     &                    + dxsqx*dysqx) / sqx
 
-               sqx = sqrt(1.0 - bxn(i,j)**2)
+c              Columns hold the value and its R, Z, RR, ZZ, RZ
+c              derivatives. Rows hold b_Z/sqx and b_phi/sqx.
+               transverse(:,1) = [byn(i,j), bzn(i,j)] / sqx
+               transverse(:,2) = ([dxbyn,dxbzn]
+     &                          - transverse(:,1)*dxsqx) / sqx
+               transverse(:,3) = ([dybyn,dybzn]
+     &                          - transverse(:,1)*dysqx) / sqx
+               transverse(:,4) = ([dxxbyn,dxxbzn]
+     &                          - 2.0*transverse(:,2)*dxsqx
+     &                          - transverse(:,1)*dxxsqx) / sqx
+               transverse(:,5) = ([dyybyn,dyybzn]
+     &                          - 2.0*transverse(:,3)*dysqx
+     &                          - transverse(:,1)*dyysqx) / sqx
+               transverse(:,6) = ([dxybyn,dxybzn]
+     &                          - transverse(:,2)*dysqx
+     &                          - transverse(:,3)*dxsqx
+     &                          - transverse(:,1)*dxysqx) / sqx
 
-               dxsqx = - bxn(i,j) / sqx * dxbxn
-               dysqx = - bxn(i,j) / sqx * dybxn
-               dxxsqx =  dxsqx * (dxbxn / bxn(i,j) - dxsqx / sqx)
-     &                  - bxn(i,j) / sqx * dxxbxn
-               dyysqx =  dysqx * (dybxn / bxn(i,j) - dysqx / sqx)
-     &                  - bxn(i,j) / sqx * dyybxn
-               dxysqx =  dxsqx * (dybxn / bxn(i,j) - dysqx / sqx)
-     &                  - bxn(i,j) / sqx * dxybxn
+               cross_field(:,1) = -bxn(i,j)*transverse(:,1)
+               cross_field(:,2) = -bxn(i,j)*transverse(:,2)
+     &                            -dxbxn*transverse(:,1)
+               cross_field(:,3) = -bxn(i,j)*transverse(:,3)
+     &                            -dybxn*transverse(:,1)
+               cross_field(:,4) = -bxn(i,j)*transverse(:,4)
+     &                            -2.0*dxbxn*transverse(:,2)
+     &                            -dxxbxn*transverse(:,1)
+               cross_field(:,5) = -bxn(i,j)*transverse(:,5)
+     &                            -2.0*dybxn*transverse(:,3)
+     &                            -dyybxn*transverse(:,1)
+               cross_field(:,6) = -bxn(i,j)*transverse(:,6)
+     &                            -dxbxn*transverse(:,3)
+     &                            -dybxn*transverse(:,2)
+     &                            -dxybxn*transverse(:,1)
 
+               uxx(i,j) = sqx
+               uxy(i,j) = cross_field(1,1)
+               uxz(i,j) = cross_field(2,1)
+               uyx(i,j) = 0.0
+               uyy(i,j) = transverse(2,1)
+               uyz(i,j) = -transverse(1,1)
+               uzx(i,j) = bxn(i,j)
+               uzy(i,j) = byn(i,j)
+               uzz(i,j) = bzn(i,j)
 
-               uxx(i, j) =   sqx
-               uxy(i, j) = - bxn(i, j) * byn(i, j) / sqx
-               uxz(i, j) = - bxn(i, j) * bzn(i, j) / sqx
-               uyx(i, j) =   0.0
-               uyy(i, j) =   bzn(i, j) / sqx
-               uyz(i, j) = - byn(i, j) / sqx
-               uzx(i, j) =   bxn(i, j)
-               uzy(i, j) =   byn(i, j)
-               uzz(i, j) =   bzn(i, j)
+               dxuxx(i,j) = dxsqx
+               dxuxy(i,j) = cross_field(1,2)
+               dxuxz(i,j) = cross_field(2,2)
+               dxuyx(i,j) = 0.0
+               dxuyy(i,j) = transverse(2,2)
+               dxuyz(i,j) = -transverse(1,2)
+               dxuzx(i,j) = dxbxn
+               dxuzy(i,j) = dxbyn
+               dxuzz(i,j) = dxbzn
 
-               dxuxx(i,j)  = dxsqx
+               dyuxx(i,j) = dysqx
+               dyuxy(i,j) = cross_field(1,3)
+               dyuxz(i,j) = cross_field(2,3)
+               dyuyx(i,j) = 0.0
+               dyuyy(i,j) = transverse(2,3)
+               dyuyz(i,j) = -transverse(1,3)
+               dyuzx(i,j) = dybxn
+               dyuzy(i,j) = dybyn
+               dyuzz(i,j) = dybzn
+
                dxxuxx(i,j) = dxxsqx
-               dyuxx(i,j)  = dysqx
-               dyyuxx(i,j) = dyysqx
-               dxyuxx(i,j) = dxysqx
-
-
-               dxuxy(i,j)  = uxy(i,j) * (dxbxn / bxn(i,j)
-     &                                 + dxbyn / byn(i,j) - dxsqx / sqx)
-               dyuxy(i,j)  = uxy(i,j) * (dybxn / bxn(i,j)
-     &                                 + dybyn / byn(i,j) - dysqx / sqx)
-               dxxuxy(i,j) = dxuxy(i,j)**2 / uxy(i,j)
-     &               + uxy(i,j) * (dxxbxn / bxn(i,j)
-     &                           + dxxbyn / byn(i,j)
-     &                           - dxxsqx / sqx  )
-     &               - uxy(i,j) * (dxbxn**2 / bxn(i,j)**2
-     &                           + dxbyn**2 / byn(i,j)**2
-     &                           - dxsqx**2 / sqx**2 )
-               dyyuxy(i,j) = dyuxy(i,j)**2 / uxy(i,j)
-     &               + uxy(i,j) * (dyybxn / bxn(i,j)
-     &                           + dyybyn / byn(i,j)
-     &                           - dyysqx / sqx  )
-     &               - uxy(i,j) * (dybxn**2 / bxn(i,j)**2
-     &                           + dybyn**2 / byn(i,j)**2
-     &                           - dysqx**2 / sqx**2 )
-               dxyuxy(i,j) = dxuxy(i,j) * dyuxy(i,j) / uxy(i,j)
-     &               + uxy(i,j) * (dxybxn / bxn(i,j)
-     &                           + dxybyn / byn(i,j)
-     &                           - dxysqx / sqx  )
-     &               - uxy(i,j) * (dxbxn * dybxn / bxn(i,j)**2
-     &                          +  dxbyn * dybyn / byn(i,j)**2
-     &                          -  dxsqx * dysqx / sqx**2   )
-
-
-               dxuxz(i,j)  = uxz(i,j) * (dxbxn / bxn(i,j)
-     &                                 + dxbzn / bzn(i,j) - dxsqx / sqx)
-               dyuxz(i,j)  = uxz(i,j) * (dybxn / bxn(i,j)
-     &                                 + dybzn / bzn(i,j) - dysqx / sqx)
-               dxxuxz(i,j) = dxuxz(i,j)**2 / uxz(i,j)
-     &               + uxz(i,j) * (dxxbxn / bxn(i,j)
-     &                           + dxxbzn / bzn(i,j)
-     &                           - dxxsqx / sqx  )
-     &               - uxz(i,j) * (dxbxn**2 / bxn(i,j)**2
-     &                           + dxbzn**2 / bzn(i,j)**2
-     &                           - dxsqx**2 / sqx**2 )
-               dyyuxz(i,j) = dyuxz(i,j)**2 / uxz(i,j)
-     &               + uxz(i,j) * (dyybxn / bxn(i,j)
-     &                           + dyybzn / bzn(i,j)
-     &                           - dyysqx / sqx  )
-     &               - uxz(i,j) * (dybxn**2 / bxn(i,j)**2
-     &                           + dybzn**2 / bzn(i,j)**2
-     &                           - dysqx**2 / sqx**2 )
-               dxyuxz(i,j) = dxuxz(i,j) * dyuxz(i,j) / uxz(i,j)
-     &               + uxz(i,j) * (dxybxn / bxn(i,j)
-     &                           + dxybzn / bzn(i,j)
-     &                           - dxysqx / sqx  )
-     &               - uxz(i,j) * (dxbxn * dybxn / bxn(i,j)**2
-     &                          +  dxbzn * dybzn / bzn(i,j)**2
-     &                          -  dxsqx * dysqx / sqx**2   )
-
-
-               dxuyx(i,j)  = 0.0
+               dxxuxy(i,j) = cross_field(1,4)
+               dxxuxz(i,j) = cross_field(2,4)
                dxxuyx(i,j) = 0.0
-               dyuyx(i,j)  = 0.0
-               dyyuyx(i,j) = 0.0
-               dxyuyx(i,j) = 0.0
-
-               dxuyy(i,j) = uyy(i,j) * (dxbzn / bzn(i,j) - dxsqx / sqx)
-               dyuyy(i,j) = uyy(i,j) * (dybzn / bzn(i,j) - dysqx / sqx)
-               dxxuyy(i,j) = dxuyy(i,j)**2 / uyy(i,j)
-     &            + uyy(i,j) * (dxxbzn / bzn(i,j) - dxxsqx / sqx)
-     &            - uyy(i,j) * (dxbzn**2 / bzn(i,j)**2
-     &                        - dxsqx**2 / sqx**2        )
-               dyyuyy(i,j) = dyuyy(i,j)**2 / uyy(i,j)
-     &            + uyy(i,j) * (dyybzn / bzn(i,j) - dyysqx / sqx)
-     &            - uyy(i,j) * (dybzn**2 / bzn(i,j)**2
-     &                        - dysqx**2 / sqx**2        )
-               dxyuyy(i,j) = dyuyy(i,j) * dxuyy(i,j) / uyy(i,j)
-     &            + uyy(i,j) * (dxybzn / bzn(i,j) - dxysqx / sqx)
-     &            - uyy(i,j) * (dxbzn * dybzn / bzn(i,j)**2
-     &                        - dxsqx * dysqx / sqx**2        )
-
-
-               dxuyz(i,j) = uyz(i,j) * (dxbyn / byn(i,j) - dxsqx / sqx)
-               dyuyz(i,j) = uyz(i,j) * (dybyn / byn(i,j) - dysqx / sqx)
-               dxxuyz(i,j) = dxuyz(i,j)**2 / uyz(i,j)
-     &            + uyz(i,j) * (dxxbyn / byn(i,j) - dxxsqx / sqx)
-     &            - uyz(i,j) * (dxbyn**2 / byn(i,j)**2
-     &                        - dxsqx**2 / sqx**2        )
-               dyyuyz(i,j) = dyuyz(i,j)**2 / uyz(i,j)
-     &            + uyz(i,j) * (dyybyn / byn(i,j) - dyysqx / sqx)
-     &            - uyz(i,j) * (dybyn**2 / byn(i,j)**2
-     &                        - dysqx**2 / sqx**2        )
-               dxyuyz(i,j) = dxuyz(i,j) * dyuyz(i,j) / uyz(i,j)
-     &            + uyz(i,j) * (dxybyn / byn(i,j) - dxysqx / sqx)
-     &            - uyz(i,j) * (dxbyn * dybyn / byn(i,j)**2
-     &                        - dxsqx * dysqx / sqx**2        )
-
-
-               dxuzx(i,j)  = dxbxn
+               dxxuyy(i,j) = transverse(2,4)
+               dxxuyz(i,j) = -transverse(1,4)
                dxxuzx(i,j) = dxxbxn
-               dyuzx(i,j)  = dybxn
-               dyyuzx(i,j) = dyybxn
-               dxyuzx(i,j) = dxybxn
-
-
-               dxuzy(i,j)  = dxbyn
                dxxuzy(i,j) = dxxbyn
-               dyuzy(i,j)  = dybyn
-               dyyuzy(i,j) = dyybyn
-               dxyuzy(i,j) = dxybyn
-
-
-               dxuzz(i,j)  = dxbzn
                dxxuzz(i,j) = dxxbzn
-               dyuzz(i,j)  = dybzn
+
+               dyyuxx(i,j) = dyysqx
+               dyyuxy(i,j) = cross_field(1,5)
+               dyyuxz(i,j) = cross_field(2,5)
+               dyyuyx(i,j) = 0.0
+               dyyuyy(i,j) = transverse(2,5)
+               dyyuyz(i,j) = -transverse(1,5)
+               dyyuzx(i,j) = dyybxn
+               dyyuzy(i,j) = dyybyn
                dyyuzz(i,j) = dyybzn
+
+               dxyuxx(i,j) = dxysqx
+               dxyuxy(i,j) = cross_field(1,6)
+               dxyuxz(i,j) = cross_field(2,6)
+               dxyuyx(i,j) = 0.0
+               dxyuyy(i,j) = transverse(2,6)
+               dxyuyz(i,j) = -transverse(1,6)
+               dxyuzx(i,j) = dxybxn
+               dxyuzy(i,j) = dxybyn
                dxyuzz(i,j) = dxybzn
 
 *              -----
@@ -2404,7 +2363,9 @@ c               gradprlb(i,j) = uzx(i,j) * dxbmod + uzy(i,j) * dybmod
 *              -----------------------
 *              Brambilla approximation:
 *              -----------------------
-               sinth = y(j) / sqrt(x(i)**2 + y(j)**2)
+               axis_distance = hypot(x(i), y(j))
+               sinth = 0.0
+               if (axis_distance.gt.0.0) sinth = y(j) / axis_distance
                gradprlb(i,j) = bmod(i,j) / capr(i)
      &                                       * abs(btau(i,j) * sinth)
 
@@ -2418,8 +2379,12 @@ c               gradprlb(i,j) = bmod(i,j) / capr(i)
                if (nzfun .eq. 0)gradprlb(i,j) = 1.0e-10
 
 
-               drhodx = 0.5 / sqrt(psi(i,j)) * dxpsi
-               drhody = 0.5 / sqrt(psi(i,j)) * dypsi
+               drhodx = 0.0
+               drhody = 0.0
+               if (rho(i,j).gt.0.0) then
+                  drhodx = 0.5 * dxpsi / rho(i,j)
+                  drhody = 0.5 * dypsi / rho(i,j)
+               end if
 
                gradrho = sqrt(drhodx**2 + drhody**2)
                if (gradrho .eq. 0.0) gradrho = 1.0e-08
@@ -3003,6 +2968,11 @@ c      rhomax = 1.0
       do n = 1, nnoderho
          rhon(n) = (n-1) * drho
       end do
+      if (igeom.eq.2) then
+         do n = 1, nnoderho
+            dldbavg(n) = solovev_dldb(min(rhon(n),rholim))
+         end do
+      end if
 
 *---------------------------------
 *     Define theta mesh: thetam(m)
@@ -3124,8 +3094,10 @@ c         if (myid .eq. 0)write(15, 1312)n, rn(n), rhon(n), dn(n)
 
          write(6, *)  "psio = ", psio
          write(15, *) "psio = ", psio
-         write(6, *)  "psi_tor_max = ", psi_tor_max
-         write(15, *) "psi_tor_max = ", psi_tor_max
+         if (igeom.ne.2) then
+            write(6, *)  "psi_tor_max = ", psi_tor_max
+            write(15, *) "psi_tor_max = ", psi_tor_max
+         end if
 
          write(15, *)"rt = ", rt
          write(15, *)"b0 = ", b0
@@ -3167,12 +3139,14 @@ c         if (myid .eq. 0)write(15, 1312)n, rn(n), rhon(n), dn(n)
 *     -----------------------
 *     Calculate bmod_mid(i,j)
 *     -----------------------
-      do i = 1, nnodex
-         do j = 1, nnodey
-            call midplane(i, j, bmod, bmod_mid(i,j), rho,
-     &                nxmx, nymx, nnodex, nnodey, capr, rt, b0, jmid)
-           end do
-      end do
+      if (igeom.ne.2) then
+         do i = 1, nnodex
+            do j = 1, nnodey
+               call midplane(i, j, bmod, bmod_mid(i,j), rho,
+     &                  nxmx, nymx, nnodex, nnodey, capr, rt, b0, jmid)
+            end do
+         end do
+      end if
 
       call polavg(bmod_mid, bmod_midavg, rho, nxmx, nymx,
      &   nrhomax,
@@ -11798,8 +11772,42 @@ c         deallocate( ntable )
       call blacs_gridexit( icontxt )
       call blacs_exit(0)
 
+      contains
 
-      end
+      real function solovev_midplane_field(surface_rho) result(field)
+      real, intent(in) :: surface_rho
+      real :: flux_radius, outer_radius, bz_mid, bphi_mid
+
+      flux_radius = solovev_surface * surface_rho
+      outer_radius = sqrt(rt**2 + flux_radius)
+      bz_mid = by_scale * flux_radius
+     &         * exp(-solovev_decay * surface_rho**2)
+      bphi_mid = b0 * rt / outer_radius
+      field = hypot(bz_mid, bphi_mid)
+      end function solovev_midplane_field
+
+      real function solovev_dldb(surface_rho) result(length)
+      real, intent(in) :: surface_rho
+      integer, parameter :: quadrature_points = 256
+      integer :: node
+      real :: flux_radius, angle, inverse_radius_sum, weight
+
+c     The legacy QL weight integrates B_mid dl / |B| over both halves
+c     of the surface. With R**2 = rt**2 + flux_radius*cos(angle),
+c     dl / |B| = rt**2*ekappa / (|b0*xiota0*frho|*R) d(angle).
+      flux_radius = solovev_surface * surface_rho
+      inverse_radius_sum = 0.0
+      do node = 1, quadrature_points
+         angle = twopi * (node - 0.5) / quadrature_points
+         inverse_radius_sum = inverse_radius_sum
+     &                        + 1.0/sqrt(rt**2+flux_radius*cos(angle))
+      end do
+      weight = solovev_midplane_field(surface_rho) * rt**2 * ekappa
+     &         / (abs(b0*xiota0)*exp(-solovev_decay*surface_rho**2))
+      length = weight * (twopi/quadrature_points) * inverse_radius_sum
+      end function solovev_dldb
+
+      end program aorsa2dMain
 
 !
 !*************************************************************************
