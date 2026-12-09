@@ -316,6 +316,9 @@
                                         !-----               iprofile = 6: numerical profiles for both core and SOL
       integer :: nboundary = 1          !-----nboundary: if(nboundary .eq. 1)flux surface boundary (default)
                                         !-----           if(nboundary .eq. 0)square boundary
+      logical :: boundary_excitation = .false.
+      integer :: m_boundary = 0       ! Geometric poloidal mode number
+      real :: E_boundary = 1.0        ! Parallel field amplitude (V/m)
       integer :: nprow = 8
       integer :: npcol = 8
 
@@ -416,7 +419,8 @@
      &    alphate,  alphati, alphati2, alphati3,  &
      &    alphati4, alphati5, alphati6,  &
      &    ekappa, rwleft, rwright, xnuome, xnuomi,&
-     &    nboundary, eta_slo, amu_slo, z_slo, eslowev, nnode_local,  &
+     &    nboundary, boundary_excitation, m_boundary, E_boundary, &
+     &    eta_slo, amu_slo, z_slo, eslowev, nnode_local,  &
      &    nnode_overlap, iprofile, ftrap, isolve, &
      &    betan, betan2, betan3, betan_slo, betate, betati, betati2,  &
      &    betan4, betan5, betan6, betati4, betati5, betati6,  &

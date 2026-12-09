@@ -19,3 +19,24 @@ These are the `aorsa2d.in` files from the twelve completed Ioffe runs with the [
 To run a case, copy its `aorsa2d.in` into a fresh run directory and make `Ztable` and `grfont.dat` from [`examples/DIIID-helicon`](../DIIID-helicon/) available there. Start the solver from that directory inside a scheduler allocation with `nprow * npcol` MPI ranks. For a different allocation, update both layout parameters in the run copy of `aorsa2d.in`.
 
 Both grids use `nzeta_wdote=0` and `nzeta_wdoti=0`, matching the completed cluster runs. Use the `Re(E*·J)` diagnostic for species absorption. These cases fit an approximate conversion curve from Fig. 7 and use their own density profiles and antenna placement.
+
+## Boundary excitation
+
+[`boundary-32x32/aorsa2d.in`](boundary-32x32/aorsa2d.in) uses the
+reference equilibrium and profiles, with one MPI rank and `nboundary=1`.
+It sets `boundary_excitation=.true.`, `m_boundary=1`, and `E_boundary=1.0` V/m.
+Keep `nphi_number=1`. For the constant-phase check, set `m_boundary=0`.
+
+The exterior collocation nodes impose `E_parallel = E_boundary * exp(i*m_boundary*theta)`
+and zero perpendicular components. The geometric angle is measured from the
+outboard midplane about the magnetic axis, increasing toward positive Z.
+The interior uses the original wave operator and zero antenna current. The
+optional inner metal wall still sets all three components to zero. The new
+mode uses unity power scaling and disables the post-solve spectral filters
+so the imposed nodal field is preserved in the reconstructed field.
+
+Use the same runtime files as above. Compare `out_fields` with the target
+at exterior nodes and evaluate `fields_fourier` on the geometric contour
+`psi=psilim` to measure the difference there. This version uses constant
+amplitude throughout the exterior and constrains all three components in
+that region.

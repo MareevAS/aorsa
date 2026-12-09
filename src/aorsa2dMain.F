@@ -17,6 +17,7 @@
       program aorsa2dMain
 
       use, intrinsic :: iso_fortran_env, only: int64
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
 
       use size_mod
 
@@ -620,7 +621,7 @@ c     &        yy_inv(mkdim1 : mkdim2, 1 : nymx)
      &   dthedr, dthedz, reomg1a, reomg2a, reomg3a, xjx, xjy, xjz,xjt,
      &   ntilda_e_real, reomglha
 
-      real :: cur_mod, cur_mod_max, npar
+      real :: cur_mod, cur_mod_max, npar, boundary_angle
       integer :: i_cur_max, j_cur_max
 
       real, dimension(:,:), allocatable :: kappa_hatx, kappa_haty,
@@ -1149,6 +1150,21 @@ c       complex, dimension(:,:), allocatable :: Btmp
 *     ------------------------
       read (63, aorsa2din)
 
+      if (boundary_excitation) then
+         if (nboundary .ne. 1)
+     &      error stop 'boundary_excitation requires nboundary=1'
+         if (nphi_number .ne. 1)
+     &      error stop 'boundary_excitation requires one toroidal mode'
+         if (.not. (psilim .gt. psifcf))
+     &      error stop 'boundary_excitation requires psilim > psifcf'
+         if (.not. ieee_is_finite(E_boundary))
+     &      error stop 'E_boundary must be finite'
+*        Preserve the imposed field through reconstruction and output.
+         prfin = 0.0
+         anti_alias = .false.
+         root = 'none'
+      end if
+
 ! DLG - check to make sure the problem size you are running is <= the
 ! compile time parameters, i.e.,
 
@@ -1253,6 +1269,13 @@ c       complex, dimension(:,:), allocatable :: Btmp
       call blacs_gridinit( icontxt, 'column-major', nprow,npcol)
       call blacs_gridinfo( icontxt, nprow, npcol, myrow, mycol)
 
+
+      if (boundary_excitation .and. myid .eq. 0) then
+         write(6, *) 'Boundary parallel excitation: m = ', m_boundary,
+     &               ', E = ', E_boundary, ' V/m'
+         write(15, *) 'Boundary parallel excitation: m = ', m_boundary,
+     &                ', E = ', E_boundary, ' V/m'
+      end if
 
       if(nphi_sum_only) go to 9001
 
@@ -1465,7 +1488,9 @@ c      jequat  = nnodey / 2
          xkphia = 1.0e-5
       else
          xkphi0 = nphi / (rt_init+1.e-5)  !JCW fix better. cylindrical equations at the origin
-         xkphia = nphi / (rant+1e-5)
+         xkphia = xkphi0
+         if (.not. boundary_excitation)
+     &      xkphia = nphi / (rant+1e-5)
       end if
 
       xnurf = freqcy
@@ -1945,7 +1970,11 @@ c         write(15, 7017)rhoi10
 
          wphase = 0.0
          if(vthe .ne. 0.0)wphase = vphase / vthe
-         rnz = xkphia / xk0
+         if (boundary_excitation) then
+            rnz = xkphi0 / xk0
+         else
+            rnz = xkphia / xk0
+         end if
 
 
          if(myid .eq. 0)then
@@ -3010,6 +3039,7 @@ c--   thetam: 0 to 2pi
 
       delta = sqrt(dx**2 + dy**2)
 
+      if (.not. boundary_excitation) then
       xant = rant - rt
 
       antang_rad = antang / 180. * pi
@@ -3040,6 +3070,7 @@ c        Normalize the radial Gaussian on the sampled outboard mesh.
       xjantz = curdnz / antenna_width
 
       xjant=sqrt(xjantx**2 + xjanty**2 + xjantz**2)
+      end if
 
       rlim   = rt + alim
 
@@ -3221,6 +3252,16 @@ c      end if
 *     Antenna current
 *     ---------------
 
+      if (boundary_excitation) then
+         if (.not. any(psi(1:nnodex,1:nnodey) .gt. psilim))
+     &      error stop 'No mesh nodes outside the excitation surface'
+         if (.not. any(psi(1:nnodex,1:nnodey) .le. psilim .and.
+     &                 psi(1:nnodex,1:nnodey) .ge. psifcf))
+     &      error stop 'No core mesh nodes for boundary excitation'
+         xjx = 0.0
+         xjy = 0.0
+         xjz = 0.0
+      else
       theta_antr = theta_ant / 180. * pi
 
       dpsiant = dpsiant0
@@ -3343,6 +3384,7 @@ c                  antlc = pi / (xk0 * antlen)
       if(myid .eq. 0)then
          write (15, 1022) npar
          write ( 6, 1022) npar
+      end if
       end if
 
 
@@ -4504,6 +4546,11 @@ c     &                             + pressi4 pressi5 + pressi6
             xb(i,j) = -zi / omgrf / eps0 * xjx(i,j)
             xc(i,j) = -zi / omgrf / eps0 * xjy(i,j)
             xd(i,j) = -zi / omgrf / eps0 * xjz(i,j)
+            if (boundary_excitation .and. psi(i,j) .gt. psilim) then
+*              The third boundary row fixes E along the local field.
+               boundary_angle = atan2(y(j)-zmaxis, capr(i)-rmaxis)
+               xd(i,j) = E_boundary * exp(zi*m_boundary*boundary_angle)
+            end if
 
             capk_perp =1.0 - omgpe2(i,j) / (omgrfc**2 - omgce(i,j)**2)
      &                     - omgp12(i,j) / (omgrfc**2 - omgci1(i,j)**2)
@@ -6568,7 +6615,8 @@ c     &               .or. nboundary .eq. 0 .and. j .ge. nnodeym1) then
 
                      xb(i,j) = 0.0
                      xc(i,j) = 0.0
-                     xd(i,j) = 0.0
+*                    Boundary excitation has already set the node RHS.
+                     if (.not. boundary_excitation) xd(i,j) = 0.0
                   end if  !  end if matal boundary edge region
 
 
@@ -9665,8 +9713,12 @@ c           if(nnode_local .le. 0)xjprl(i,j) = redotj_ehst(i,j)
       call sgrator(x, y, redotjt, 1, nnodex, 1, nnodey, pedotjt,
      &   capr, rt, nxmx, nymx)
 
-      call sgrator1(x, y, xjt, 1, nnodex, 1, nnodey, i_ant, !xjy
-     &   capr, rt, nxmx, nymx, j_cur_max)
+      if (boundary_excitation) then
+         i_ant = 0.0
+      else
+         call sgrator1(x, y, xjt, 1, nnodex, 1, nnodey, i_ant,
+     &      capr, rt, nxmx, nymx, j_cur_max)
+      end if
 
       call sgrator(x, y, xjprl, 1, nnodex, 1, nnodey, xjtot,
      &   capr, rt,  nxmx, nymx)
@@ -10185,8 +10237,13 @@ c            uzeta(i,j) = jhat(i,j) / rhom1(i,j)
          write(6,  1309) ptot
          write(15, 1309) ptot
 
-         fedge = ptot_edge / ptot * 100.0
-         fcore = ptot_core / ptot * 100.0
+         if (boundary_excitation .and. ptot .eq. 0.0) then
+            fedge = 0.0
+            fcore = 0.0
+         else
+            fedge = ptot_edge / ptot * 100.0
+            fcore = ptot_core / ptot * 100.0
+         end if
 
          f_wdot_edge = 0.0
          f_wdot_core = 0.0
@@ -10239,14 +10296,25 @@ c            uzeta(i,j) = jhat(i,j) / rhom1(i,j)
 *     ---------------------------------------------
 *     Calculate species fractions from Estar dot J:
 *     ---------------------------------------------
-      pcedotje = pedotje / pedotjt * 100.
-      pcedotj1 = pedotj1 / pedotjt * 100.
-      pcedotj2 = pedotj2 / pedotjt * 100.
-      pcedotj3 = pedotj3 / pedotjt * 100.
-      pcedotj4 = pedotj4 / pedotjt * 100.
-      pcedotj5 = pedotj5 / pedotjt * 100.
-      pcedotj6 = pedotj6 / pedotjt * 100.
-      pcedotjs = pedotjs / pedotjt * 100.
+      if (boundary_excitation .and. pedotjt .eq. 0.0) then
+         pcedotje = 0.0
+         pcedotj1 = 0.0
+         pcedotj2 = 0.0
+         pcedotj3 = 0.0
+         pcedotj4 = 0.0
+         pcedotj5 = 0.0
+         pcedotj6 = 0.0
+         pcedotjs = 0.0
+      else
+         pcedotje = pedotje / pedotjt * 100.
+         pcedotj1 = pedotj1 / pedotjt * 100.
+         pcedotj2 = pedotj2 / pedotjt * 100.
+         pcedotj3 = pedotj3 / pedotjt * 100.
+         pcedotj4 = pedotj4 / pedotjt * 100.
+         pcedotj5 = pedotj5 / pedotjt * 100.
+         pcedotj6 = pedotj6 / pedotjt * 100.
+         pcedotjs = pedotjs / pedotjt * 100.
+      end if
 
       pcedotjt = pcedotje + pcedotj1 + pcedotj2 + pcedotj3
      &         + pcedotj4 + pcedotj5 + pcedotj6 + pcedotjs
@@ -10279,11 +10347,13 @@ c            uzeta(i,j) = jhat(i,j) / rhom1(i,j)
      &                    pedotjs, pcedotjs,
      &                    pedotjt, pcedotjt
 
-         z_load = pedotjt / (i_ant**2)
-         write(15, 169)
-         write(15, 1148) i_ant
+         if (.not. boundary_excitation) then
+            z_load = pedotjt / (i_ant**2)
+            write(15, 169)
+            write(15, 1148) i_ant
+            write(15, 1149) z_load
+         end if
  1148 format(3x, "                  antenna current = ",1e12.5," Amps")
-         write(15, 1149) z_load
  1149 format(3x, "                  antenna loading = ",1e12.5," Ohms")
 
 
@@ -10319,8 +10389,10 @@ c            uzeta(i,j) = jhat(i,j) / rhom1(i,j)
      &                    pedotjs, pcedotjs,
      &                    pedotjt, pcedotjt
 
-         write(6, 169)
-         write(6, 1149) z_load
+         if (.not. boundary_excitation) then
+            write(6, 169)
+            write(6, 1149) z_load
+         end if
 
 
 c--      Calculate species fractions from Wdot:
@@ -10370,9 +10442,11 @@ c--      Calculate species fractions from Wdot:
      &                    pi6, pcti6,
      &                    pt,  pctt
 
-         z_load = pt / (i_ant**2)
-         write(15, 169)
-         write(15, 1149) z_load
+         if (.not. boundary_excitation) then
+            z_load = pt / (i_ant**2)
+            write(15, 169)
+            write(15, 1149) z_load
+         end if
 
 
 81668 format('Species absorption from quasilinear Wdot:')
